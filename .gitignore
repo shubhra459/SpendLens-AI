@@ -1,0 +1,19 @@
+# Virtual environments
+.venv/
+venv/
+
+# API keys and secrets
+.env
+.streamlit/secrets.toml
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Private receipts
+uploads/
+private_data/
+
+# IDE settings
+.vscode/
