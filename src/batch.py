@@ -1,6 +1,7 @@
 from pathlib import Path
 from io import BytesIO
 from hashlib import sha256
+from time import sleep
 
 import pymupdf
 from PIL import Image
@@ -84,6 +85,41 @@ def image_content_fingerprint(data, mime):
         return None
 
 
+def _api_status(exc):
+    # The SDK exposes an HTTP status code on APIError subclasses.
+    # Never expose raw API messages, keys, request bodies or receipt text.
+    if type(exc).__name__ not in {"APIError", "ServerError", "ClientError"}:
+        return None
+    try:
+        return int(getattr(exc, "code", None))
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_with_retry(extractor, data, mime):
+    # One additional application-level attempt; the SDK may itself retry.
+    try:
+        return extractor(data, mime)
+    except Exception as exc:
+        if _api_status(exc) not in {408, 429, 500, 502, 503, 504}:
+            raise
+        sleep(2)
+        return extractor(data, mime)
+
+
+def _processing_error(exc):
+    code = _api_status(exc)
+    if code in {500, 502, 503, 504}:
+        return f"AI service error (HTTP {code}). Please retry this document later."
+    if code == 429:
+        return "AI service rate limit or quota (HTTP 429). Check quota or retry later."
+    if code == 408:
+        return "AI request timed out (HTTP 408). Please retry this document."
+    if code is not None:
+        return f"AI request failed (HTTP {code}). Check API configuration or document support."
+    return f"Processing failed: {type(exc).__name__}"
+
+
 def process_batch(files, extractor=None):
     if extractor is None:
         from src.receipt_extractor import extract_receipt
@@ -101,6 +137,7 @@ def process_batch(files, extractor=None):
             "duplicates": [],
             "error": None
         }
+
         try:
             mime = prepare_document(name, data)
         except Exception as exc:
@@ -116,7 +153,7 @@ def process_batch(files, extractor=None):
             if fingerprint in seen:
                 record["receipt"] = seen[fingerprint].model_copy(deep=True)
             else:
-                record["receipt"] = extractor(data, mime)
+                record["receipt"] = _extract_with_retry(extractor, data, mime)
 
             for previous in results:
                 if previous["receipt"] is None:
@@ -140,7 +177,7 @@ def process_batch(files, extractor=None):
 
         except Exception as exc:
             record["receipt"] = None
-            record["error"] = f"Processing failed: {type(exc).__name__}"
+            record["error"] = _processing_error(exc)
 
         results.append(record)
 

@@ -14,6 +14,7 @@ from src.validation import validate_receipt
 from src.duplicates import duplicate_reason
 from src.expense_qa import interpret_question, execute_plan
 from src.analytics import render_analytics
+from src.ui import apply_style, render_brand, render_empty_state
 
 TEXT_FIELDS = ("merchant", "date", "receipt_number", "currency", "category", "payment_method")
 AMOUNT_FIELDS = ("subtotal", "tax", "discount", "total")
@@ -175,8 +176,8 @@ def run():
     import pymupdf
 
     st.set_page_config(page_title="SpendLens AI", page_icon="🧾", layout="wide")
-    st.title("SpendLens AI")
-    st.caption("AI receipt intelligence · independent validation · human review")
+    apply_style(st)
+    render_brand(st)
     st.caption("Session only: a new batch replaces the previous batch. Download reports before clearing or closing the session.")
     st.info("Use non-sensitive receipts. Uploaded documents are sent to Gemini for extraction. Review extracted data before reporting.")
     state = st.session_state
@@ -186,6 +187,7 @@ def run():
         state.report = None
 
     with st.sidebar:
+        st.caption("WORKSPACE / INBOX")
         st.header("1 · Upload receipts")
         uploads = st.file_uploader("JPG, JPEG, PNG or PDF", type=["jpg", "jpeg", "png", "pdf"], accept_multiple_files=True)
         consent = st.checkbox("I agree to send these files to Gemini.")
@@ -217,8 +219,7 @@ def run():
 
     records = state.records
     if not records:
-        st.subheader("Start with a receipt")
-        st.write("Upload files, review the extracted values, approve expenses and generate your report.")
+        render_empty_state(st)
         return
 
     counts = st.columns(3)
@@ -264,8 +265,12 @@ def run():
                 st.success("Approved for reporting. Saving edits will require approval again.")
             with st.form(prefix):
                 fields = {}
-                for field in TEXT_FIELDS + AMOUNT_FIELDS:
-                    fields[field] = st.text_input(field.replace("_", " ").title(), value=text_value(getattr(current, field)), help="Original AI confidence: " + str(r["original"].field_confidence.get(field, "not provided")))
+                for section, names in (("Receipt details", TEXT_FIELDS), ("Financial amounts", AMOUNT_FIELDS)):
+                    st.markdown(f"**{section}**")
+                    columns = st.columns(2)
+                    for i, field in enumerate(names):
+                        with columns[i % 2]:
+                            fields[field] = st.text_input(field.replace("_", " ").title(), value=text_value(getattr(current, field)), help="Original AI confidence: " + str(r["original"].field_confidence.get(field, "not provided")))
                 st.markdown("**Purchased items** (edit or add rows)")
                 items = pd.DataFrame([{f: text_value(getattr(item, f)) for f in ITEM_FIELDS} for item in current.items], columns=ITEM_FIELDS, dtype=str)
                 edited = st.data_editor(items, num_rows="dynamic", hide_index=True, key=prefix+"_items", column_config={f: st.column_config.TextColumn(f.replace("_", " ").title()) for f in ITEM_FIELDS})
